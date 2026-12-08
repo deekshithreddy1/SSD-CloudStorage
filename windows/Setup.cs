@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -51,13 +51,12 @@ class Setup : Form {
   Extract(folder);
   var app=Path.Combine(folder,"app");
   var privateDir=Path.Combine(app,".vault-local");
-  Directory.CreateDirectory(privateDir);
-  var acl=Directory.GetAccessControl(privateDir);
+  var acl=new System.Security.AccessControl.DirectorySecurity();
   acl.SetAccessRuleProtection(true,false);
   var owner=System.Security.Principal.WindowsIdentity.GetCurrent().User;
   var inherit=System.Security.AccessControl.InheritanceFlags.ContainerInherit|System.Security.AccessControl.InheritanceFlags.ObjectInherit;
   acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(owner,System.Security.AccessControl.FileSystemRights.FullControl,inherit,System.Security.AccessControl.PropagationFlags.None,System.Security.AccessControl.AccessControlType.Allow));
-  Directory.SetAccessControl(privateDir,acl);
+  if(!Directory.Exists(privateDir))Directory.CreateDirectory(privateDir,acl);
   if(from!=null){
    foreach(var name in new[]{"profiles.json","Admin key.txt","server.pem","server.key","server.pfx","SSD Library CA.cer","certificate-address.txt"}){
     var original=Path.Combine(from,".vault-local",name);
@@ -69,6 +68,6 @@ class Setup : Form {
  }
  [STAThread] static int Main(string[] args){
   try{if(args.Length==3&&args[0]=="--test-install"){Run(args[1],null,true,args[2]);return 0;}if(args.Length==2&&args[0]=="--extract"){Extract(args[1]);return 0;}Application.EnableVisualStyles();Application.Run(new Setup());return 0;}
-  catch(Exception e){if(args.Length==0)MessageBox.Show(e.Message,"SSD Library Setup");return 1;}
+  catch(Exception e){if(args.Length==0)MessageBox.Show(e.Message,"SSD Library Setup");else Console.Error.WriteLine(e.ToString());return 1;}
  }
 }
