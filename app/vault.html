@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SSD Library</title><link rel="apple-touch-icon" sizes="180x180" href="/touch-icon.png"><link rel="icon" href="/touch-icon.png"><meta name="apple-mobile-web-app-title" content="SSD Library"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#234a38"><link rel="stylesheet" href="/vault.css">
+<main><header><strong>SSD Library</strong><span id="disk">Checking drive…</span></header>
+<div id="admin" hidden><h1>Home library</h1><p>Set up each profile privately with its owner. Each phone opens the same link.</p><p><a id="address"></a></p><section><h2>Manage access</h2><form id="adminunlock"><label>Admin key<input id="adminkey" type="password" required autocomplete="off"></label><p>Your key is in the laptop?s SSD Library folder under <code>.vault-local/Admin key.txt</code>.</p><button>Unlock user management</button></form><form id="adduser" hidden><label>New user?s name<input id="newname" maxlength="48" required></label><button>Add user</button></form></section><div class="grid" id="profiles"></div></div>
+<div id="auth" hidden><h1>Welcome back.</h1><p>Choose your profile to open your private library.</p><form id="signin" class="panel">
+<label>Profile<select id="name"></select></label>
+<label>10-digit code<input id="pin" required type="password" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="current-password"></label><button>Open library</button></form></div>
+<div id="library" hidden><nav><button id="tablibrary" aria-pressed="true">Library</button><button id="tabsettings" aria-pressed="false">Settings</button><small id="identity"></small></nav>
+<div id="collection"><h1>My library</h1><section class="upload"><h2>Add to your SSD</h2><p>Select several items. Uploads start immediately, newest first. Keep the page open until they finish.</p>
+<div class="choices"><label class="pick">Photos &amp; videos<input id="media" type="file" accept="image/*,video/*" multiple></label><label class="pick">Browse files<input id="files" type="file" multiple></label></div>
+<progress id="progress" hidden></progress><ul id="results"></ul></section>
+<div class="row"><h2>Saved files</h2><button class="secondary" id="reload">Refresh</button></div><div id="items" class="grid"></div>
+<details id="old" hidden><summary>Earlier files</summary><div id="oldfiles"></div></details></div>
+<div id="settings" hidden><h1>Settings</h1><section><h2>Change sign-in code</h2><form id="change">
+<label>Current 10-digit code<input id="current" required type="password" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="current-password"></label>
+<label>New 10-digit code<input id="next" required type="password" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="new-password"></label>
+<label>Confirm new code<input id="again" required type="password" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="new-password"></label><button>Save new code</button></form></section>
+<section><h2>Automatic uploads</h2><button id="watch" class="secondary" hidden>Watch a folder</button><p id="watchstate"></p>
+<details><summary>Set up scheduled iPhone backups</summary><p>Use Apple's Shortcuts app to run backups while Safari is closed. The laptop must be awake, the SSD connected and the iPhone on your home Wi-Fi.</p>
+<ol><li>Create an upload credential here. Copy the full line into the shortcut. Keep it private.</li>
+<li>In Shortcuts, create a shortcut with <b>Find Photos</b> (include videos, sort newest first). For documents use <b>Get Contents of Folder</b> and select a Files folder. Repeat the upload steps below for each source with <b>Repeat with Each</b>.</li>
+<li>Inside each loop, get the <b>Name</b> of the repeat item, including the extension, and <b>URL Encode</b> it. Append that encoded name to <code id="endpoint"></code>.</li>
+<li>Add <b>Get Contents of URL</b>. Choose <b>POST</b>. Add header <b>Authorization</b> with the full credential. Choose request body <b>File</b> and select the repeat item. Use the original file representation when possible. Run once and grant access.</li>
+<li>In Automation, select <b>Time of Day</b>, a daily time and <b>Run Immediately</b>. Run your shortcut. Repeated identical files are skipped on the SSD.</li></ol>
+<button id="enableauto">Create upload credential</button><p id="credential" class="secret"></p><button class="secondary" id="disableauto">Revoke shortcut access</button></details></section>
+<details><summary>Offline recovery</summary><p>Keep a recovery card separate from your drive. With the card, the SSD and the restore tool, you can recover files without the laptop server.</p><button id="recovery">Save recovery card</button> <a href="/offline-restore.html" download>Download restore tool</a></details>
+<button id="lock" class="secondary">Sign out</button></div></div><dialog id="viewer" aria-labelledby="viewtitle"><div class="row"><h2 id="viewtitle"></h2><button id="closeviewer" class="secondary" autofocus>Close</button></div><div id="stage"></div><p id="viewerror" role="status"></p><a id="saveoriginal" download>Download original</a></dialog><p id="message" role="status"></p></main><script src="/vault.js"></script></html>

@@ -1,0 +1,78 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const {Readable}=require('node:stream');
+const {profileStore}=require('./vault-auth'),{fileStore,chunkBytes}=require('./vault-store');
+const {phoneUpload}=require('./phone-upload');
+test('two private profiles, required previous code and revocable upload-only credentials',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssd-profiles-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let profiles=profileStore(dir);
+ const first=profiles.propose('iphone1'),second=profiles.propose('iphone2');
+ assert.match(first,/^\d{10}$/);assert.notEqual(first,second);assert.throws(()=>profiles.propose('iphone3'));
+ await profiles.activate('iphone1',first);await profiles.activate('iphone2',second);
+ assert.throws(()=>profiles.propose('iphone1'));
+ profiles=profileStore(dir);
+ await assert.rejects(profiles.login('iphone2',first,'test'));
+ const user=await profiles.login('iphone1',first,'test'),other=await profiles.login('iphone2',second,'test');
+ assert.notEqual(user.key,other.key);
+ const token=profiles.automation(user.token,true);assert.equal(profiles.uploader(token).name,'iphone1');assert.ok(!profiles.owner(token));
+ await assert.rejects(profiles.change(user.token,second,'9111111111','test'));
+ await assert.rejects(profiles.change(user.token,first,second,'test'));
+ const next=['3212345678','9345678901','4567890123'].find(c=>c!==first&&c!==second);
+ await profiles.change(user.token,first,next,'test');
+ assert.ok(!profiles.uploader(token));await assert.rejects(profiles.login('iphone1',first,'test'));
+ assert.equal((await profiles.login('iphone1',next,'test')).key,user.key);
+ assert.equal(profiles.owner(other.token),'iphone2');
+});
+test('browser encryption, authenticated decryption, cross-account separation and duplicate handling',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vault-files-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const store=fileStore(),nodes=new Map();
+ const element=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);};
+ const context={document:{getElementById:element},crypto:crypto.webcrypto,TextEncoder,TextDecoder,Uint8Array,DataView,Buffer,File,atob,btoa,console};
+ const src=fs.readFileSync(path.join(__dirname,'vault.js'),'utf8').split('init().catch')[0];
+ vm.runInNewContext(src,context);
+ const data=Buffer.alloc(chunkBytes+17,67),file=new File([data],'tax-report.pdf');
+ Object.assign(context,{file,secret:crypto.randomBytes(32)});
+ const run=s=>vm.runInNewContext(s,context);
+ await run("keys(secret,'iphone1').then(k=>master=k)");
+ const id=await run('fileId(file,master)');
+ assert.notEqual(await run("keys(secret,'iphone2').then(k=>fileId(file,k))"),id);
+ context.transport=async(route,input)=>{
+  const [,op,job,index]=route.split('/');
+  if(op==='begin')return {job:store.start('iphone1',dir)};
+  if(op==='part'){await store.put('iphone1',dir,job,Number(index),Readable.from([Buffer.from(input.body)]));return {};}
+  if(op==='finish')return store.finish('iphone1',dir,job,input);
+ };
+ run('post=transport;request=transport');
+ assert.equal(await run('encryptFile(file,master)'),false);
+ run('known.clear()');
+ assert.equal(await run("encryptFile(new File([file],'renamed.pdf'),master)"),true);
+ const rows=store.list('iphone1',dir);assert.equal(rows.length,1);assert.deepEqual(store.list('iphone2',dir),[]);
+ const meta=Buffer.from(rows[0].meta,'base64');assert.equal(meta.includes('tax-report'),false);
+ const box=await run('master');const envelope=JSON.parse(Buffer.from(await crypto.webcrypto.subtle.decrypt({name:'AES-GCM',iv:meta.subarray(0,12),additionalData:Buffer.from(id)},box.meta,meta.subarray(12))));
+ assert.equal(envelope.name,'tax-report.pdf');const key=await box.file(Buffer.from(envelope.salt,'base64'));const chunks=[];
+ for(let n=0;n<envelope.count;n++){const stored=store.chunk('iphone1',dir,id,n);
+ assert.equal(stored.includes(data.subarray(0,256)),false);
+ const params={name:'AES-GCM',iv:run('ivFor('+n+')'),additionalData:Buffer.from(id)};
+ chunks.push(Buffer.from(await crypto.webcrypto.subtle.decrypt(params,key,stored)));
+ stored[0]^=1;await assert.rejects(crypto.webcrypto.subtle.decrypt(params,key,stored));}
+ assert.deepEqual(Buffer.concat(chunks),data);
+ const tool=fs.readFileSync(path.join(__dirname,'offline-restore.html'),'utf8').split('<script>')[1].split("const el=id=>")[0];
+ const offline={crypto:crypto.webcrypto,TextEncoder,TextDecoder,Uint8Array,DataView,atob,raw:context.secret,id,meta};
+ vm.runInNewContext(tool,offline);
+ const recover=expression=>vm.runInNewContext(expression,offline);
+ offline.info=await recover("derive(raw,'iphone1','metadata',new Uint8Array(32)).then(k=>metadata(k,id,meta))");
+ const restored=[];offline.read=i=>store.chunk('iphone1',dir,id,i);offline.write=b=>restored.push(Buffer.from(b));
+ await recover("restore(raw,'iphone1',id,info,read,write)");assert.deepEqual(Buffer.concat(restored),data);
+ const profile={name:'iphone1',key:Buffer.from(context.secret)};
+ assert.equal((await phoneUpload(Readable.from([data]),'again.pdf',profile,dir,store,()=>true)).duplicate,true);
+ const media=crypto.randomBytes(chunkBytes+300);
+ await phoneUpload(Readable.from([media.subarray(0,93),media.subarray(93)]),'camera.mov',profile,dir,store,()=>true);
+ const latest=store.list('iphone1',dir).find(item=>item.id!==id);
+ offline.id=latest.id;offline.meta=Buffer.from(latest.meta,'base64');
+ offline.info=await recover("derive(raw,'iphone1','metadata',new Uint8Array(32)).then(k=>metadata(k,id,meta))");
+ restored.length=0;offline.read=i=>store.chunk('iphone1',dir,latest.id,i);
+ await recover("restore(raw,'iphone1',id,info,read,write)");assert.deepEqual(Buffer.concat(restored),media);
+ assert.deepEqual(store.list('iphone2',dir),[]);
+ await assert.rejects(recover("derive(raw,'iphone2','metadata',new Uint8Array(32)).then(k=>metadata(k,id,meta))"));
+
+});

@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>SSD Library offline restore</title>
+<style>body{font:17px/1.5 system-ui;color:#233e32;background:#f4f3ed;max-width:45rem;margin:5vh auto;padding:1rem}h1{font:3rem Georgia,serif}section{background:white;border-radius:12px;padding:1.3rem}label,input,select{display:block;margin:.5rem 0}input,button,select{font:inherit;max-width:100%}input[type=password]{width:95%}button{padding:.45rem .85rem}li{margin:.8rem 0;overflow-wrap:anywhere}</style>
+<h1>Offline restore</h1><p>On a computer, choose your account folder inside <b>SSD Private</b> on the SSD or a backup copy. Your private key stays on this device.</p>
+<section><label>Account<input id="owner" placeholder="Profile ID from recovery card" autocomplete="off"></label><label>Original private recovery key<input type="password" id="secret" autocomplete="off"></label>
+<label>Encrypted account folder<input type="file" id="folder" webkitdirectory multiple></label><button id="open">List recoverable files</button><p id="status" role="status"></p><ul id="list"></ul></section>
+<script>
+'use strict';
+const chunkSize=4*1024*1024;
+const utf8=new TextEncoder();
+async function derive(raw,owner,purpose,salt){
+ const base=await crypto.subtle.importKey('raw',raw,'HKDF',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt,info:utf8.encode('ssd-library-v1/'+owner+'/'+purpose)},base,{name:'AES-GCM',length:256},false,['decrypt']);
+}
+async function metadata(key,id,bytes){
+ const result=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:utf8.encode(id)},key,bytes.slice(12));
+ const info=JSON.parse(new TextDecoder().decode(result));
+ if(!Number.isSafeInteger(info.size)||info.size<0||info.count!==Math.max(1,Math.ceil(info.size/chunkSize)))throw Error('Invalid file metadata.');
+ return info;
+}
+async function restore(raw,owner,id,info,read,write){
+ const salt=Uint8Array.from(atob(info.salt),c=>c.charCodeAt(0));
+ const key=await derive(raw,owner,'file',salt);
+ for(let i=0;i<info.count;i++){
+  const iv=new Uint8Array(12);new DataView(iv.buffer).setUint32(8,i);
+  const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:utf8.encode(info.aad||id)},key,await read(i));
+  if(bytes.byteLength!==Math.min(chunkSize,info.size-i*chunkSize))throw Error('Incomplete backup.');
+  await write(bytes);
+ }
+}
+const el=id=>document.getElementById(id);
+el('open').onclick=async()=>{
+ const list=el('list'),status=el('status');list.replaceChildren();status.textContent='';
+ try{
+  const raw=Uint8Array.from(atob(el('secret').value.trim()),c=>c.charCodeAt(0)),owner=el('owner').value;
+  if(raw.length!==32)throw Error('Enter the original private recovery key.');
+  const objects=new Map();
+  for(const file of el('folder').files){
+   const [account,id,name,...rest]=file.webkitRelativePath.split('/');
+   if(account!==owner||rest.length||!/^[a-f0-9]{64}$/.test(id)||!/^([0-9]+|meta)$/.test(name))continue;
+   if(!objects.has(id))objects.set(id,new Map());objects.get(id).set(name,file);
+  }
+  if(!objects.size)throw Error('Choose the matching iphone account folder containing your backups.');
+  const key=await derive(raw,owner,'metadata',new Uint8Array(32));let failed=0;
+  for(const [id,parts] of objects){
+   let info;try{info=await metadata(key,id,new Uint8Array(await parts.get('meta').arrayBuffer()));}catch{failed++;continue;}
+   const li=document.createElement('li'),button=document.createElement('button');
+   button.textContent='Restore';li.append(info.name+' ',button);list.append(li);
+   button.onclick=async()=>{
+    button.disabled=true;let stream;
+    try{
+     if(window.showSaveFilePicker){const handle=await window.showSaveFilePicker({suggestedName:info.name});stream=await handle.createWritable();}
+     const chunks=[];await restore(raw,owner,id,info,i=>parts.get(String(i)).arrayBuffer(),bytes=>stream?stream.write(bytes):chunks.push(bytes));
+     if(stream)await stream.close();else{const a=document.createElement('a'),url=URL.createObjectURL(new Blob(chunks));a.href=url;a.download=info.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),120000);}
+     status.textContent='Restored '+info.name;
+    }catch(e){if(stream)await stream.abort().catch(()=>{});status.textContent=e.name==='AbortError'?'Restore canceled.':'Restore failed. Check the key and that all encrypted chunks are present.';}
+    finally{button.disabled=false;}
+   };
+  }
+  status.textContent=list.children.length+' files available.'+(failed?' '+failed+' could not be unlocked with this key.':'');
+ }catch(e){status.textContent=e.message;}
+};
+</script></html>

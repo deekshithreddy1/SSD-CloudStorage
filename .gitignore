@@ -1,0 +1,13 @@
+.vault-local/
+selected-ssd.json
+usb-volumes.json*
+SSD Private/
+runtime/
+dist/
+*.key
+*.cer
+*.pem
+*.pfx
+*.exe
+*.zip
+.iphone-accounts.json
